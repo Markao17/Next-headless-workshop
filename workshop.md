@@ -32,7 +32,9 @@ This file contains all functions to interact with the WordPress REST API.
 const WP_URL = process.env.WP_URL!;
 
 export async function getPosts() {
-  const res = await fetch(`${WP_URL}/wp-json/wp/v2/posts`);
+  const res = await fetch(`${WP_URL}/wp-json/wp/v2/posts`, {
+    next: { tags: ['posts'], revalidate: 300 }, // tag + TTL opcional
+  });
   return res.json();
 }
 
@@ -137,10 +139,31 @@ API endpoint for on-demand revalidation when content is updated in WordPress.
 import { revalidateTag } from 'next/cache';
 import { NextResponse } from 'next/server';
 
-export async function POST(req) {
-  const { tag } = await req.json();
-  revalidateTag(tag);
-  return NextResponse.json({ ok: true, tag });
+export async function POST(req: Request) {
+  // 1. validar secret
+  const headerSecret = req.headers.get('x-revalidate-secret') ?? '';
+  if (headerSecret !== process.env.REVALIDATE_SECRET) {
+    return NextResponse.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
+  }
+
+  // 2. aceitar 1 ou várias tags
+  const body = await req.json().catch(() => ({}));
+  const tags: string[] = Array.isArray(body.tags)
+    ? body.tags
+    : body.tag
+      ? [body.tag]
+      : [];
+
+  if (tags.length === 0) {
+    return NextResponse.json({ ok: false, error: 'Missing tag(s)' }, { status: 400 });
+  }
+
+  // 3. invalidar todas
+  for (const tag of tags) {
+    revalidateTag(tag);
+  }
+
+  return NextResponse.json({ ok: true, tags });
 }
 ```
 
